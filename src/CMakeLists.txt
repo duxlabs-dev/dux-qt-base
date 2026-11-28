@@ -10,12 +10,18 @@ set_target_properties(quickshell PROPERTIES
 	SOVERSION 0
 )
 
+target_compile_definitions(quickshell PRIVATE DQB_BUILD)
+
 target_include_directories(quickshell PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>
 	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-install(TARGETS quickshell LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS quickshell
+	LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+	ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+	RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/include/dux-qt-base DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
 # Type info for linters and editors only; the library loads its modules from compiled-in resources.
@@ -67,8 +73,11 @@ if (DBUS)
 	add_subdirectory(dbus)
 endif()
 
+# Without wayland the Quickshell.Wayland types that apps use stay importable.
 if (WAYLAND)
 	add_subdirectory(wayland)
+else()
+	add_subdirectory(wayland/fallback)
 endif()
 
 if (X11)

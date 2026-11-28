@@ -1,26 +1,114 @@
 #include "paths.hpp"
 #include <cerrno>
-#include <cstdio>
 #include <tuple>
 #include <utility>
 
-#include <fcntl.h>
 #include <qcontainerfwd.h>
 #include <qdatastream.h>
 #include <qdir.h>
 #include <qlogging.h>
 #include <qloggingcategory.h>
 #include <qstandardpaths.h>
+#include <qsystemdetection.h>
 #include <qtenvironmentvariables.h>
 #include <qtversionchecks.h>
+#include <qtypes.h>
 #include <unistd.h>
 
+#ifdef Q_OS_WIN
+#include <cstddef>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <qt_windows.h> // NOLINT(misc-include-cleaner)
+#include <winioctl.h>
+#endif
+
+#include "filelock.hpp"
 #include "instanceinfo.hpp"
 #include "logcat.hpp"
 
 namespace {
 QS_LOGGING_CATEGORY(logPaths, "quickshell.paths", QtWarningMsg);
+
+#ifdef Q_OS_WIN
+
+// The windows api is only meant to be included through its umbrella header.
+// NOLINTBEGIN(misc-include-cleaner)
+
+// Mount point layout of REPARSE_DATA_BUFFER, which only the driver kit headers declare.
+struct JunctionData {
+	DWORD tag;
+	WORD dataLength;
+	WORD reserved;
+	WORD substituteNameOffset;
+	WORD substituteNameLength;
+	WORD printNameOffset;
+	WORD printNameLength;
+	wchar_t pathBuffer[1]; // NOLINT
+};
+
+// A junction, as creating a symlink on windows takes a privilege.
+bool linkDir(const QDir& target, const QString& link) {
+	QDir().rmdir(link);
+	if (!QDir().mkdir(link)) return false;
+
+	auto* handle = CreateFileW(
+	    reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(link).utf16()), // NOLINT
+	    GENERIC_WRITE,
+	    0,
+	    nullptr,
+	    OPEN_EXISTING,
+	    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+	    nullptr
+	);
+
+	if (handle == INVALID_HANDLE_VALUE) return false;
+
+	const auto name = (R"(\??\)" + QDir::toNativeSeparators(target.canonicalPath())).toStdWString();
+	const auto nameBytes = name.size() * sizeof(wchar_t);
+	const auto headerBytes = offsetof(JunctionData, substituteNameOffset);
+	const auto nameOffset = offsetof(JunctionData, pathBuffer);
+	// The substitute and the empty print name each end in a NUL.
+	const auto totalBytes = nameOffset + nameBytes + 2 * sizeof(wchar_t);
+
+	auto buffer = std::vector<char>(totalBytes);
+	auto* data = reinterpret_cast<JunctionData*>(buffer.data()); // NOLINT
+	data->tag = IO_REPARSE_TAG_MOUNT_POINT;
+	data->dataLength = static_cast<WORD>(totalBytes - headerBytes);
+	data->substituteNameLength = static_cast<WORD>(nameBytes);
+	data->printNameOffset = static_cast<WORD>(nameBytes + sizeof(wchar_t));
+	memcpy(data->pathBuffer, name.c_str(), nameBytes); // NOLINT
+
+	DWORD returned = 0;
+	const auto linked = DeviceIoControl(
+	    handle,
+	    FSCTL_SET_REPARSE_POINT,
+	    buffer.data(),
+	    static_cast<DWORD>(totalBytes),
+	    nullptr,
+	    0,
+	    &returned,
+	    nullptr
+	);
+
+	CloseHandle(handle);
+	if (!linked) QDir().rmdir(link);
+	return linked != 0;
 }
+
+// NOLINTEND(misc-include-cleaner)
+
+#else
+
+bool linkDir(const QDir& target, const QString& link) {
+	return symlink(target.filesystemCanonicalPath().c_str(), link.toStdString().c_str()) == 0;
+}
+
+#endif
+
+} // namespace
 
 QsPaths* QsPaths::instance() {
 	static auto* instance = new QsPaths(); // NOLINT
@@ -64,7 +152,11 @@ QDir* QsPaths::baseRunDir() {
 	if (this->baseRunState == DirState::Unknown) {
 		auto runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
 		if (runtimeDir.isEmpty()) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+			runtimeDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+#else
 			runtimeDir = QString("/run/user/%1").arg(getuid());
+#endif
 			qCInfo(logPaths) << "XDG_RUNTIME_DIR was not set, defaulting to" << runtimeDir;
 		}
 
@@ -182,10 +274,7 @@ void QsPaths::linkRunDir() {
 			auto shellPath = shellDir->filePath(runDir->dirName());
 
 			QFile::remove(shellPath);
-			auto r =
-			    symlinkat(runDir->filesystemCanonicalPath().c_str(), 0, shellPath.toStdString().c_str());
-
-			if (r != 0) {
+			if (!linkDir(*runDir, shellPath)) {
 				qCCritical(logPaths).nospace()
 				    << "Could not create id symlink to " << runDir->path() << " at " << shellPath
 				    << " with error code " << errno << ": " << qt_error_string();
@@ -201,10 +290,7 @@ void QsPaths::linkRunDir() {
 			auto pidPath = pidDir.filePath(QString::number(getpid()));
 
 			QFile::remove(pidPath);
-			auto r =
-			    symlinkat(runDir->filesystemCanonicalPath().c_str(), 0, pidPath.toStdString().c_str());
-
-			if (r != 0) {
+			if (!linkDir(*runDir, pidPath)) {
 				qCCritical(logPaths).nospace()
 				    << "Could not create PID symlink to " << runDir->path() << " at " << pidPath
 				    << " with error code " << errno << ": " << qt_error_string();
@@ -231,10 +317,7 @@ void QsPaths::linkPathDir() {
 		auto linkPath = pathDir.filePath(this->pathId);
 
 		QFile::remove(linkPath);
-		auto r =
-		    symlinkat(runDir->filesystemCanonicalPath().c_str(), 0, linkPath.toStdString().c_str());
-
-		if (r != 0) {
+		if (!linkDir(*runDir, linkPath)) {
 			qCCritical(logPaths).nospace()
 			    << "Could not create path symlink to " << runDir->path() << " at " << linkPath
 			    << " with error code " << errno << ": " << qt_error_string();
@@ -344,15 +427,7 @@ void QsPaths::createLock() {
 			return;
 		}
 
-		struct flock lock = {
-		    .l_type = F_WRLCK,
-		    .l_whence = SEEK_SET,
-		    .l_start = 0,
-		    .l_len = 0,
-		    .l_pid = 0,
-		};
-
-		if (fcntl(file->handle(), F_SETLK, &lock) != 0) { // NOLINT
+		if (qs::core::tryLockFile(file) != qs::core::FileLockResult::Acquired) {
 			qCCritical(logPaths).nospace() << "Could not lock instance lock at " << path
 			                               << " with error code " << errno << ": " << qt_error_string();
 		} else {
@@ -372,24 +447,18 @@ bool QsPaths::checkLock(const QString& path, InstanceLockInfo* info, bool allowD
 	auto file = QFile(QDir(path).filePath("instance.lock"));
 	if (!file.open(QFile::ReadOnly)) return false;
 
-	struct flock lock = {
-	    .l_type = F_WRLCK,
-	    .l_whence = SEEK_SET,
-	    .l_start = 0,
-	    .l_len = 0,
-	    .l_pid = 0,
-	};
-
-	fcntl(file.handle(), F_GETLK, &lock); // NOLINT
-	auto isLocked = lock.l_type != F_UNLCK;
+	qint64 holderPid = -1;
+	const auto isLocked = qs::core::isFileLocked(&file, 0, 0, &holderPid);
 
 	if (!isLocked && !allowDead) return false;
 
 	if (info) {
-		info->pid = isLocked ? lock.l_pid : -1;
-
 		auto stream = QDataStream(&file);
 		stream >> info->instance;
+
+		if (!isLocked) info->pid = -1;
+		else if (holderPid == -1) info->pid = info->instance.pid;
+		else info->pid = static_cast<decltype(info->pid)>(holderPid);
 	}
 
 	return true;

@@ -62,12 +62,14 @@ constexpr auto COLLECTION_POLL = std::chrono::milliseconds(100);
 constexpr auto COLLECTION_RETRY = std::chrono::seconds(1);
 constexpr auto MAX_COLLECTION_RETRIES = 30;
 
+#ifdef Q_OS_LINUX
 // Startup touches far more code and font pages than idle does. Files under the runtime
 // directory sit in memory either way, so dropping their mappings would free nothing.
 bool startupPages(const QByteArray& path) {
 	if (!path.startsWith('/') || path.endsWith(" (deleted)")) return false;
 	return !path.startsWith("/memfd:") && !path.startsWith("/dev/") && !path.startsWith("/run/");
 }
+#endif
 
 // Timers alone run on a plain timer; the driver only runs for animations.
 bool animating() {

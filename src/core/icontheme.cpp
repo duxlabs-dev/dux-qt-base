@@ -102,9 +102,10 @@ ScanDirs scanDirs(const QString& theme) {
 	const auto dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
 	auto dataDirs = QStringList(dataHome);
 
-	auto systemDirs = qEnvironmentVariable("XDG_DATA_DIRS");
-	if (systemDirs.trimmed().isEmpty()) systemDirs = "/usr/local/share:/usr/share";
-	dataDirs.append(systemDirs.split(':', Qt::SkipEmptyParts));
+	const auto systemDirs = qEnvironmentVariable("XDG_DATA_DIRS").trimmed();
+	if (systemDirs.isEmpty()) dataDirs.append({"/usr/local/share", "/usr/share"});
+	else dataDirs.append(systemDirs.split(QDir::listSeparator(), Qt::SkipEmptyParts));
+
 	dataDirs.append(dataHome + "/flatpak/exports/share");
 	dataDirs.append("/var/lib/flatpak/exports/share");
 

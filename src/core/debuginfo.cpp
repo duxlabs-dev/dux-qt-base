@@ -1,23 +1,27 @@
 #include "debuginfo.hpp"
+#include <algorithm>
 #include <array>
-#include <cstring>
-#include <string_view>
 
-#include <fcntl.h>
 #include <qconfig.h>
 #include <qcontainerfwd.h>
 #include <qdebug.h>
 #include <qfile.h>
 #include <qfloat16.h>
 #include <qhashfunctions.h>
+#include <qprocess.h>
 #include <qscopeguard.h>
+#include <qstringview.h>
+#include <qsysinfo.h>
+#include <qsystemdetection.h>
 #include <qtversion.h>
+
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+#include <fcntl.h>
 #include <unistd.h>
 #include <xf86drm.h>
+#endif
 
 #include "build.hpp"
-
-extern char** environ; // NOLINT
 
 namespace qs::debuginfo {
 
@@ -28,6 +32,9 @@ QString qsVersion() {
 QString qtVersion() { return qVersion() % QStringLiteral(" (built against " QT_VERSION_STR ")"); }
 
 QString gpuInfo() {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+	return QString();
+#else
 	auto deviceCount = drmGetDevices2(0, nullptr, 0);
 	if (deviceCount < 0) return "Failed to get DRM device count: " % QString::number(deviceCount);
 	auto* devices = new drmDevicePtr[deviceCount];
@@ -95,12 +102,18 @@ QString gpuInfo() {
 	}
 
 	return info;
+#endif
 }
 
 QString systemInfo() {
 	QString info;
 	auto stream = QTextStream(&info);
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+	stream << "OS: " << QSysInfo::prettyProductName() << '\n';
+	stream << "Kernel: " << QSysInfo::kernelType() << ' ' << QSysInfo::kernelVersion() << '\n';
+	stream << "Architecture: " << QSysInfo::currentCpuArchitecture() << '\n';
+#else
 	stream << gpuInfo() << '\n';
 
 	stream << "/etc/os-release:";
@@ -120,6 +133,7 @@ QString systemInfo() {
 	} else {
 		stream << "FAILED TO OPEN\n";
 	}
+#endif
 
 	return info;
 }
@@ -128,23 +142,18 @@ QString envInfo() {
 	QString info;
 	auto stream = QTextStream(&info);
 
-	for (auto** envp = environ; *envp != nullptr; ++envp) { // NOLINT
-		auto prefixes = std::array<std::string_view, 6> {
-		    "QS_",
-		    "QT_",
-		    "QML_",
-		    "QML2_",
-		    "QSG_",
-		    "XDG_CURRENT_DESKTOP=",
-		};
+	static constexpr auto prefixes = std::array<QStringView, 6> {
+	    u"QS_",
+	    u"QT_",
+	    u"QML_",
+	    u"QML2_",
+	    u"QSG_",
+	    u"XDG_CURRENT_DESKTOP=",
+	};
 
-		for (const auto& prefix: prefixes) {
-			if (strncmp(prefix.data(), *envp, prefix.length()) == 0) goto print;
-		}
-		continue;
-
-	print:
-		stream << *envp << '\n';
+	for (const auto& entry: QProcessEnvironment::systemEnvironment().toStringList()) {
+		const auto matches = [&](QStringView prefix) { return entry.startsWith(prefix); };
+		if (std::ranges::any_of(prefixes, matches)) stream << entry << '\n';
 	}
 
 	return info;

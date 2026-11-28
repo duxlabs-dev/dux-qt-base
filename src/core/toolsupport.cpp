@@ -2,10 +2,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <filesystem>
 #include <memory>
+#include <system_error>
 
-#include <dlfcn.h>
-#include <fcntl.h>
 #include <qbytearray.h>
 #include <qcontainerfwd.h>
 #include <qcryptographichash.h>
@@ -23,12 +23,22 @@
 #include <qqmlengine.h>
 #include <qsavefile.h>
 #include <qset.h>
+#include <qsystemdetection.h>
 #include <qtenvironmentvariables.h>
 #include <qthread.h>
 #include <qthreadpool.h>
 #include <qtypes.h>
 
+#ifdef Q_OS_WIN
+#include <array>
+
+#include <qt_windows.h> // NOLINT(misc-include-cleaner)
+#else
+#include <dlfcn.h>
+#endif
+
 #include "build.hpp"
+#include "filelock.hpp"
 #include "logcat.hpp"
 #include "paths.hpp"
 #include "scan.hpp"
@@ -42,6 +52,46 @@ bool scannerVisited(const QmlScanner& scanner, const QString& prefix) {
 	auto under = [&](const QString& path) { return path.startsWith(prefix); };
 	return std::ranges::any_of(scanner.scannedFiles, under)
 	    || std::any_of(scanner.fileIntercepts.keyBegin(), scanner.fileIntercepts.keyEnd(), under);
+}
+
+// QFile::link writes a shortcut file on windows.
+bool createSymlink(const QString& path, const QString& link) {
+	const auto source = QFileInfo(path);
+	const auto target = QFileInfo(link).filesystemFilePath();
+	std::error_code error;
+
+	if (source.isDir()) {
+		std::filesystem::create_directory_symlink(source.filesystemFilePath(), target, error);
+	} else {
+		std::filesystem::create_symlink(source.filesystemFilePath(), target, error);
+	}
+
+	return !error;
+}
+
+QString libraryPath() {
+	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast, misc-include-cleaner)
+#ifdef Q_OS_WIN
+	HMODULE module = nullptr;
+	auto path = std::array<wchar_t, MAX_PATH>();
+	const auto flags =
+	    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+
+	if (!GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(&libraryPath), &module)) {
+		return QString();
+	}
+
+	const auto length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+	return QString::fromWCharArray(path.data(), static_cast<qsizetype>(length));
+#else
+	auto info = Dl_info();
+	if (dladdr(reinterpret_cast<void*>(&libraryPath), &info) == 0 || !info.dli_fname) {
+		return QString();
+	}
+
+	return QString::fromLocal8Bit(info.dli_fname);
+#endif
+	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast, misc-include-cleaner)
 }
 } // namespace
 
@@ -292,7 +342,7 @@ bool QmlToolingSupport::linkMirrorEntry(const QString& path, const QString& targ
 		QmlToolingSupport::removeMirrorEntry(target);
 	}
 
-	if (!QFile::link(path, target)) {
+	if (!createSymlink(path, target)) {
 		qCCritical(logTooling) << "Could not create symlink to" << path << "at" << target;
 		return false;
 	}
@@ -325,28 +375,24 @@ QmlToolingSupport::LockResult QmlToolingSupport::lockTooling(bool oneShot) {
 
 	// One-shot writers lock from byte 1, so a starting instance can tell them apart and wait
 	// instead of loading without its mirror. They hold it only while writing.
-	struct flock lock = {
-	    .l_type = F_WRLCK,
-	    .l_whence = SEEK_SET, // NOLINT (fcntl.h??)
-	    .l_start = oneShot ? 1 : 0,
-	    .l_len = 0,
-	    .l_pid = 0,
-	};
+	const qint64 start = oneShot ? 1 : 0;
 
 	// Short for an instance, as it blocks startup.
 	auto deadline = QDeadlineTimer(oneShot ? 5000 : 1000);
-	while (fcntl(file->handle(), F_SETLK, &lock) != 0) {
-		if (errno != EACCES && errno != EAGAIN) {
+	while (true) {
+		const auto result = tryLockFile(file.get(), start);
+		if (result == FileLockResult::Acquired) break;
+
+		if (result == FileLockResult::Failed) {
 			qCCritical(logTooling).nospace() << "Could not create tooling lock at " << lockPath
 			                                 << " with error code " << errno << ": " << qt_error_string();
 			return LockResult::Failed;
 		}
 
-		auto holder = lock;
-		if (fcntl(file->handle(), F_GETLK, &holder) != 0) return LockResult::Failed;
-		if (holder.l_type == F_UNLCK) continue;
+		if (!isFileLocked(file.get(), start)) continue;
 
-		if (holder.l_start != 1 || deadline.hasExpired()) {
+		// Only an instance holds byte 0.
+		if (isFileLocked(file.get(), 0, 1) || deadline.hasExpired()) {
 			qCInfo(logTooling) << "Tooling support locked by another instance";
 			return LockResult::Contended;
 		}
@@ -364,12 +410,9 @@ QmlToolingSupport::LockResult QmlToolingSupport::lockTooling(bool oneShot) {
 QString QmlToolingSupport::qmlTypesDir() {
 	QStringList candidates;
 
-	auto info = Dl_info();
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-	if (dladdr(reinterpret_cast<void*>(&QmlToolingSupport::qmlTypesDir), &info) != 0
-	    && info.dli_fname)
-	{
-		candidates.append(QFileInfo(info.dli_fname).dir().filePath(QML_TYPES_LIB_RELATIVE));
+	const auto library = libraryPath();
+	if (!library.isEmpty()) {
+		candidates.append(QFileInfo(library).dir().filePath(QML_TYPES_LIB_RELATIVE));
 	}
 
 	candidates.append(QML_TYPES_BUILD_DIR);
@@ -394,7 +437,7 @@ QString QmlToolingSupport::getQmllsConfig() {
 		if (!typesDir.isEmpty()) importPaths.prepend(typesDir);
 
 		auto vfsPath = QsPaths::instance()->shellVfsDir()->path();
-		auto importPathsStr = importPaths.join(u':');
+		const auto importPathsStr = importPaths.join(QDir::listSeparator());
 
 		QString qmllsConfig;
 		auto print = QDebug(&qmllsConfig).nospace();
@@ -446,7 +489,7 @@ bool QmlToolingSupport::updateQmllsConfig(const QDir& configRoot, bool create) {
 	if (!shellFileInfo.isSymLink() || shellFileInfo.symLinkTarget() != vfsConfigPath) {
 		QFile::remove(shellConfigPath);
 
-		if (!QFile::link(vfsConfigPath, shellConfigPath)) {
+		if (!createSymlink(vfsConfigPath, shellConfigPath)) {
 			qCCritical(logTooling) << "Failed to create qmlls config symlink";
 			return false;
 		}

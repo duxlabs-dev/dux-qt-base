@@ -170,6 +170,32 @@ i3 and Sway IPC. No dependency on wayland or x11.
 
 To disable: `-DI3=OFF` or `-DI3_IPC=OFF`
 
+## Windows and macOS
+Wayland, X11, the DBus services, PipeWire, PAM, Polkit, Greetd, Bluetooth,
+Network and the crash handler default to `OFF` on these platforms and are not
+ported. Leave them off.
+
+Dependencies:
+
+- `cmake`, `ninja`
+- Qt 6.8 or later with `qtbase`, `qtdeclarative`, `qtshadertools` and their
+  private headers. The official Qt packages include them.
+- `cli11`
+- Windows: a MinGW toolchain, clang or gcc. The official `win64_llvm_mingw` Qt
+  packages need the llvm-mingw release Qt built them with.
+
+No `libdrm`, `pkg-config` or `spirv-tools` is needed. The build is the same
+cmake invocation as below with `-DCMAKE_PREFIX_PATH` pointing at Qt.
+
+`cmake --install` writes the library to `bin/dux-qt-base.dll` and its import
+library to `lib/libdux-qt-base.a` on Windows. At runtime the dll needs the Qt
+libraries, plugins and QML modules, plus the toolchain's C++ runtime, which is
+`libc++.dll` and `libunwind.dll` with llvm-mingw.
+
+To cross compile for Windows from Linux, use a toolchain file for llvm-mingw
+and set `QT_HOST_PATH` to a native Qt of the same version, which provides moc,
+qsb and the QML tools.
+
 ## Building
 *For developers and prospective contributors: see [CONTRIBUTING.md](CONTRIBUTING.md).*
 

@@ -21,6 +21,7 @@
 #include <qtmetamacros.h>
 #include <qtypes.h>
 
+#include "../core/common.hpp"
 #include "../core/logcat.hpp"
 #include "../core/util.hpp"
 
@@ -475,7 +476,7 @@ quint64 FileView::updateState(FileViewState& newState) {
 QString FileView::path() const { return this->state.path; }
 
 void FileView::setPath(const QString& path) {
-	auto p = path.startsWith("file://") ? path.sliced(7) : path;
+	const auto p = qs::Common::localPath(path);
 	if (p == this->targetPath) return;
 
 	auto view = QPointer(this);

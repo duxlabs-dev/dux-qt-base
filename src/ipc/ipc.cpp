@@ -9,6 +9,7 @@
 #include <qlogging.h>
 #include <qloggingcategory.h>
 #include <qobject.h>
+#include <qsystemdetection.h>
 
 #include "../core/generation.hpp"
 #include "../core/logcat.hpp"
@@ -72,7 +73,13 @@ void IpcServerConnection::onReadyRead() {
 	this->stream.startTransaction();
 	IpcCommand command;
 	this->stream >> command;
-	if (!this->stream.commitTransaction()) return;
+
+	if (!this->stream.commitTransaction()) {
+		// A command split over several reads is retried from its start, which the outer
+		// transaction prevents for as long as it stays open.
+		this->stream.rollbackTransaction();
+		return;
+	}
 
 	std::visit(
 	    [this]<typename Command>(Command& command) {
@@ -88,10 +95,14 @@ void IpcServerConnection::onReadyRead() {
 
 	if (!this->stream.commitTransaction()) return;
 
+	// Closing a windows pipe drops what the client has not read yet, so there the client
+	// hangs up and onDisconnected() deletes the connection.
+#ifndef Q_OS_WIN
 	// async connections reparent
 	if (dynamic_cast<IpcServer*>(this->parent()) != nullptr) {
 		this->deleteLater();
 	}
+#endif
 }
 
 IpcClient::IpcClient(const QString& path) {

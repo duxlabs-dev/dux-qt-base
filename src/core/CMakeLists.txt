@@ -1,4 +1,3 @@
-pkg_check_modules(libdrm REQUIRED IMPORTED_TARGET libdrm)
 qt_add_library(quickshell-core STATIC
 	plugin.cpp
 	shell.cpp
@@ -36,6 +35,7 @@ qt_add_library(quickshell-core STATIC
 	qsmenuanchor.cpp
 	clock.cpp
 	logging.cpp
+	filelock.cpp
 	paths.cpp
 	instanceinfo.cpp
 	common.cpp
@@ -57,7 +57,12 @@ qt_add_qml_module(quickshell-core
 	DEFAULT_IMPORTS Quickshell._Window
 )
 
-target_link_libraries(quickshell-core PRIVATE Qt::Quick Qt::QuickPrivate Qt::Widgets quickshell-build PkgConfig::libdrm)
+target_link_libraries(quickshell-core PRIVATE Qt::Quick Qt::QuickPrivate Qt::Widgets quickshell-build)
+
+if (UNIX_DESKTOP)
+	pkg_check_modules(libdrm REQUIRED IMPORTED_TARGET libdrm)
+	target_link_libraries(quickshell-core PRIVATE PkgConfig::libdrm)
+endif()
 
 qs_module_pch(quickshell-core SET large)
 

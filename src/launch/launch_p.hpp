@@ -6,6 +6,7 @@
 #include <CLI/App.hpp>
 #include <qcoreapplication.h>
 #include <qstring.h>
+#include <qtypes.h>
 
 namespace qs::launch {
 
@@ -60,7 +61,7 @@ struct CommandState {
 
 	struct {
 		QStringOption id;
-		pid_t pid = -1; // NOLINT (include)
+		qint64 pid = -1;
 		bool all = false;
 		bool includeDead = false;
 	} instance;

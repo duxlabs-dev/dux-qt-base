@@ -48,6 +48,8 @@ class Process: public PostReloadHook {
 	/// use @@signal() with SIGKILL. The process will be killed when
 	/// quickshell dies.
 	///
+	/// > [!NOTE] Windows has no signals, so setting it to false kills the process there.
+	///
 	/// If you want to run the process in a loop, use the onRunningChanged signal handler
 	/// to restart the process.
 	/// ```qml
@@ -183,6 +185,9 @@ public:
 	Q_INVOKABLE void exec(const qs::io::process::ProcessContext& context);
 
 	/// Sends a signal to the process if @@running is true, otherwise does nothing.
+	///
+	/// > [!NOTE] On Windows SIGTERM (15) and SIGKILL (9) kill the process and
+	/// > every other signal is ignored.
 	Q_INVOKABLE void signal(qint32 signal);
 
 	/// Writes to the process's stdin. Does nothing if @@running is false.

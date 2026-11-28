@@ -45,8 +45,9 @@ void TestIconTheme::initTestCase() {
 		QVERIFY(writeFile(this->folderOf(theme), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
 	}
 
-	qputenv("XDG_DATA_HOME", this->data.path().toUtf8());
-	qputenv("XDG_DATA_DIRS", this->data.filePath("system").toUtf8());
+	// The data dirs are read on every platform, the data home only where Qt follows XDG.
+	qputenv("XDG_DATA_HOME", this->data.filePath("home").toUtf8());
+	qputenv("XDG_DATA_DIRS", this->data.path().toUtf8());
 }
 
 void TestIconTheme::parsesRequests_data() {

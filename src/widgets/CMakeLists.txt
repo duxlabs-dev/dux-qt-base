@@ -18,15 +18,25 @@ qt_add_qml_module(quickshell-widgets
 		ClippingWrapperRectangleInternal.qml
 )
 
+# Direct3D and Metal take their own variant. PRECOMPILE only applies to HLSL,
+# where it needs fxc on the build host.
+if (WIN32)
+	set(SHADER_VARIANTS NOMSL)
+elseif (APPLE)
+	set(SHADER_VARIANTS NOHLSL)
+else()
+	set(SHADER_VARIANTS NOHLSL NOMSL PRECOMPILE)
+endif()
+
 qt6_add_shaders(quickshell-widgets "widgets-cliprect"
-	NOHLSL NOMSL BATCHABLE PRECOMPILE OPTIMIZED QUIET
+	${SHADER_VARIANTS} BATCHABLE OPTIMIZED QUIET
 	PREFIX "/Quickshell/Widgets"
 	FILES shaders/cliprect.frag
 	OUTPUTS shaders/cliprect.frag.qsb
 )
 
 qt6_add_shaders(quickshell-widgets "widgets-cliprect-ub"
-	NOHLSL NOMSL BATCHABLE PRECOMPILE OPTIMIZED QUIET
+	${SHADER_VARIANTS} BATCHABLE OPTIMIZED QUIET
 	PREFIX "/Quickshell/Widgets"
 	FILES shaders/cliprect.frag
 	OUTPUTS shaders/cliprect-ub.frag.qsb

@@ -10,6 +10,9 @@ The upstream QML imports, config format, pragmas, IPC commands, runtime paths
 and plugin support are retained. Use the quickshell docs for those APIs.
 The additions below are specific to this fork.
 
+Linux and the BSDs get every module. Windows and macOS get the portable ones,
+see [Windows and macOS](#windows-and-macos).
+
 The upstream base is `9b0f339b`, after v0.3.2. See [UPSTREAM.md](UPSTREAM.md)
 for the included patches and modification history.
 
@@ -60,6 +63,45 @@ Library lookup order:
 2. `libdux-qt-base.so.0` in the executable's directory.
 3. `../lib/<binary name>/libdux-qt-base.so.0`, relative to that directory.
 4. `libdux-qt-base.so.0` through the system loader.
+
+## Windows and macOS
+
+The build leaves out Wayland, X11, DBus and the system services, so the QML
+modules are `Quickshell`, `Quickshell.Io` and `Quickshell.Widgets`. A config
+that imports a service module does not load there.
+
+`Quickshell.Wayland` stays importable with the two types apps use, so the same
+QML runs everywhere. Any build without Wayland gets this version of the module:
+
+- `ToplevelManager` lists the windows of the app itself as `Toplevel`s, with
+  the same properties and functions as on Wayland. `activate()` restores,
+  raises and focuses the window.
+- `BackgroundEffect.blurRegion` is accepted and has no effect. There is no
+  blur outside of Wayland yet.
+
+The library is `dux-qt-base.dll` with the import library `libdux-qt-base.a` on
+Windows. On macOS CMake names it `libdux-qt-base.0.dylib`.
+
+What differs from Linux:
+
+- Runtime files go to `XDG_RUNTIME_DIR` if it is set, otherwise to the user's
+  temp dir. Nothing clears that dir at logout, so old instance dirs stay.
+- Named configs are looked up in `~/.config/quickshell`, then in Qt's
+  generic config locations.
+- `Socket` and `SocketServer` are named pipes on Windows. The instance IPC
+  socket is one too.
+- Windows has no signals. `Process.running = false` kills the process, and
+  `Process.signal()` only acts on SIGTERM and SIGKILL, by killing it.
+- `--daemonize` is not available.
+- `RenderControl` and `DiskCache` are accepted and do nothing. Render control
+  is Wayland only and the disk cache needs a runtime dir in memory.
+- On Windows the `tooling` command links files into the config dir, which needs
+  an account that may create symbolic links.
+- Icon lookup still follows the XDG layout: `XDG_DATA_DIRS`, `~/.icons` and
+  Qt's generic data location.
+
+Windows is built with llvm-mingw and tested under Wine. MSVC is untested. The
+macOS build is compile checked only so far.
 
 ## QML additions
 

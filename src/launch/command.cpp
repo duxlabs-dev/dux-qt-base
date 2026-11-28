@@ -23,10 +23,15 @@
 #include <qloggingcategory.h>
 #include <qnamespace.h>
 #include <qstandardpaths.h>
+#include <qsystemdetection.h>
 #include <qtenvironmentvariables.h>
 #include <qtextstream.h>
 #include <qtversion.h>
 #include <unistd.h>
+
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+#include <cstdio>
+#endif
 
 #include "../core/debuginfo.hpp"
 #include "../core/instanceinfo.hpp"
@@ -51,9 +56,15 @@ QList<QString> configBaseDirs() {
 		configHome = QDir(home).filePath(".config");
 	}
 
-	auto configDirs = qEnvironmentVariable("XDG_CONFIG_DIRS").split(':', Qt::SkipEmptyParts);
+	auto configDirs =
+	    qEnvironmentVariable("XDG_CONFIG_DIRS").split(QDir::listSeparator(), Qt::SkipEmptyParts);
+
 	if (configDirs.isEmpty()) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+		configDirs = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+#else
 		configDirs.append("/etc/xdg");
+#endif
 	}
 
 	configDirs.prepend(configHome);
@@ -610,6 +621,10 @@ int runCommand(int argc, char** argv) {
 
 	// Has to happen before extra threads are spawned.
 	if (state.misc.daemonize) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+		QTextStream(stderr) << "--daemonize is not supported on this platform.\n";
+		return -1;
+#else
 		auto closepipes = std::array<int, 2>();
 		if (pipe(closepipes.data()) == -1) {
 			qFatal().nospace() << "Failed to create messaging pipes for daemon with error " << errno
@@ -638,6 +653,7 @@ int runCommand(int argc, char** argv) {
 
 			return ret;
 		}
+#endif
 	}
 
 	{

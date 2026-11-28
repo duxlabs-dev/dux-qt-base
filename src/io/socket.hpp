@@ -28,6 +28,8 @@ class Socket: public DataStream {
 	/// The path to connect this socket to when @@connected is set to true.
 	///
 	/// Changing this property will have no effect while the connection is active.
+	///
+	/// > [!NOTE] On Windows this names a pipe instead of a file, see @@SocketServer.path.
 	Q_PROPERTY(QString path READ path WRITE setPath NOTIFY pathChanged);
 	QML_ELEMENT;
 
@@ -104,6 +106,10 @@ class SocketServer: public Reloadable {
 	/// The path to create the socket server at.
 	///
 	/// Setting this property while the server is active will have no effect.
+	///
+	/// > [!NOTE] On Windows the server is a named pipe rather than a socket file.
+	/// > The pipe is `\\.\pipe\` followed by the path, or the path alone if it already
+	/// > starts with that.
 	Q_PROPERTY(QString path READ path WRITE setPath NOTIFY pathChanged);
 	/// Connection handler component. Must create a @@Socket.
 	///

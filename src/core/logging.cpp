@@ -3,7 +3,6 @@
 #include <cerrno>
 #include <cstdio>
 
-#include <fcntl.h>
 #include <qbytearrayview.h>
 #include <qcoreapplication.h>
 #include <qdatetime.h>
@@ -22,20 +21,22 @@
 #include <qstring.h>
 #include <qstringview.h>
 #include <qsysinfo.h>
+#include <qsystemdetection.h>
+#include <qtemporaryfile.h>
 #include <qtenvironmentvariables.h>
 #include <qtextstream.h>
 #include <qthread.h>
 #include <qtmetamacros.h>
 #include <qtypes.h>
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
 #include <sys/mman.h>
+#endif
 #ifdef __linux__
 #include <sys/sendfile.h>
 #include <sys/types.h>
 #endif
-#ifdef __FreeBSD__
-#include <unistd.h>
-#endif
 
+#include "filelock.hpp"
 #include "instanceinfo.hpp"
 #include "logcat.hpp"
 #include "logging_p.hpp"
@@ -51,15 +52,13 @@ using namespace qt_logging_registry;
 QS_LOGGING_CATEGORY(logLogging, "quickshell.logging", QtWarningMsg);
 
 namespace {
-bool copyFileData(int sourceFd, int destFd, qint64 size) {
-	auto usize = static_cast<size_t>(size);
-
+bool copyFileData(QFile* source, QFile* dest) {
 #ifdef __linux__
 	off_t offset = 0;
-	auto remaining = usize;
+	auto remaining = static_cast<size_t>(source->size());
 
 	while (remaining > 0) {
-		auto r = sendfile(destFd, sourceFd, &offset, remaining);
+		const auto r = sendfile(dest->handle(), source->handle(), &offset, remaining);
 		if (r == -1) {
 			if (errno == EINTR) continue;
 			return false;
@@ -71,33 +70,45 @@ bool copyFileData(int sourceFd, int destFd, qint64 size) {
 	return true;
 #else
 	std::array<char, 64 * 1024> buffer = {};
-	auto remaining = usize;
 
-	while (remaining > 0) {
-		auto chunk = std::min(remaining, buffer.size());
-		auto r = ::read(sourceFd, buffer.data(), chunk);
-		if (r == -1) {
-			if (errno == EINTR) continue;
-			return false;
-		}
+	while (true) {
+		const auto r = source->read(buffer.data(), buffer.size());
+		if (r == -1) return false;
 		if (r == 0) break;
-
-		auto readBytes = static_cast<size_t>(r);
-		size_t written = 0;
-		while (written < readBytes) {
-			auto w = ::write(destFd, buffer.data() + written, readBytes - written);
-			if (w == -1) {
-				if (errno == EINTR) continue;
-				return false;
-			}
-			written += static_cast<size_t>(w);
-		}
-
-		remaining -= readBytes;
+		if (dest->write(buffer.data(), r) != r) return false;
 	}
 
-	return true;
+	return dest->flush();
 #endif
+}
+
+// Holds logs until initFs() has a runtime directory to move them to.
+QFile* createEarlyLogFile(const char* name, [[maybe_unused]] QFile::OpenMode mode) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+	auto* file = new QTemporaryFile();
+	if (file->open()) return file;
+
+	qCCritical(logLogging) << "Failed to create temporary file for early log storage" << name;
+#else
+	const auto fd = memfd_create(name, 0);
+
+	if (fd == -1) {
+		qCCritical(logLogging) << "Failed to create memfd for early log storage" << name
+		                       << qt_error_string(-1);
+		return nullptr;
+	}
+
+	auto* file = new QFile();
+	if (file->open(fd, mode, QFile::AutoCloseHandle)) {
+		qCDebug(logLogging) << "Created memfd" << fd << "for early log storage" << name;
+		return file;
+	}
+
+	qCCritical(logLogging) << "Failed to open early logging memfd" << name;
+#endif
+
+	delete file;
+	return nullptr;
 }
 } // namespace
 
@@ -375,48 +386,22 @@ CategoryFilter LogManager::getFilter(QLatin1StringView category) {
 }
 
 void ThreadLogging::init() {
-	auto logMfd = memfd_create("quickshell:logs", 0);
+	this->file = createEarlyLogFile("quickshell:logs", QFile::ReadWrite);
+	if (this->file) this->fileStream.setDevice(this->file);
 
-	if (logMfd == -1) {
-		qCCritical(logLogging) << "Failed to create memfd for initial log storage"
-		                       << qt_error_string(-1);
-	}
+	// buffered by WriteBuffer
+	this->detailedFile =
+	    createEarlyLogFile("quickshell:detailedlogs", QFile::ReadWrite | QFile::Unbuffered);
 
-	auto dlogMfd = memfd_create("quickshell:detailedlogs", 0);
+	if (this->detailedFile) {
+		crash::CrashInfo::INSTANCE.logFd = this->detailedFile->handle();
+		this->detailedWriter.setDevice(this->detailedFile);
 
-	if (dlogMfd == -1) {
-		qCCritical(logLogging) << "Failed to create memfd for initial detailed log storage"
-		                       << qt_error_string(-1);
-	}
-
-	if (logMfd != -1) {
-		this->file = new QFile();
-
-		if (this->file->open(logMfd, QFile::ReadWrite, QFile::AutoCloseHandle)) {
-			this->fileStream.setDevice(this->file);
-		} else {
-			qCCritical(logLogging) << "Failed to open early logging memfd.";
-		}
-	}
-
-	if (dlogMfd != -1) {
-		crash::CrashInfo::INSTANCE.logFd = dlogMfd;
-
-		this->detailedFile = new QFile();
-		// buffered by WriteBuffer
-		if (this->detailedFile
-		        ->open(dlogMfd, QFile::ReadWrite | QFile::Unbuffered, QFile::AutoCloseHandle))
-		{
-			this->detailedWriter.setDevice(this->detailedFile);
-
-			if (!this->detailedWriter.writeHeader()) {
-				qCCritical(logLogging) << "Could not write header for detailed logs.";
-				this->detailedWriter.setDevice(nullptr);
-				delete this->detailedFile;
-				this->detailedFile = nullptr;
-			}
-		} else {
-			qCCritical(logLogging) << "Failed to open early detailed logging memfd.";
+		if (!this->detailedWriter.writeHeader()) {
+			qCCritical(logLogging) << "Could not write header for detailed logs.";
+			this->detailedWriter.setDevice(nullptr);
+			delete this->detailedFile;
+			this->detailedFile = nullptr;
 		}
 	}
 
@@ -429,9 +414,6 @@ void ThreadLogging::init() {
 	    &ThreadLogging::onMessage,
 	    Qt::DirectConnection
 	);
-
-	qCDebug(logLogging) << "Created memfd" << logMfd << "for early logs.";
-	qCDebug(logLogging) << "Created memfd" << dlogMfd << "for early detailed logs.";
 }
 
 void ThreadLogging::initFs() {
@@ -470,15 +452,7 @@ void ThreadLogging::initFs() {
 		delete detailedFile;
 		detailedFile = nullptr;
 	} else {
-		struct flock lock = {
-		    .l_type = F_WRLCK,
-		    .l_whence = SEEK_SET,
-		    .l_start = 0,
-		    .l_len = 0,
-		    .l_pid = 0,
-		};
-
-		if (fcntl(detailedFile->handle(), F_SETLK, &lock) != 0) { // NOLINT
+		if (qs::core::tryLockFile(detailedFile) != qs::core::FileLockResult::Acquired) {
 			qCWarning(logLogging) << "Unable to set lock marker on detailed log file. --follow from "
 			                         "other instances will not work.";
 		}
@@ -493,7 +467,7 @@ void ThreadLogging::initFs() {
 		if (oldFile) {
 			oldFile->seek(0);
 
-			if (!copyFileData(oldFile->handle(), file->handle(), oldFile->size())) {
+			if (!copyFileData(oldFile, file)) {
 				qCritical(logLogging) << "Failed to copy log from memfd with error code " << errno
 				                      << qt_error_string(errno);
 			}
@@ -508,7 +482,7 @@ void ThreadLogging::initFs() {
 		auto* oldFile = this->detailedFile;
 		if (oldFile) {
 			oldFile->seek(0);
-			if (!copyFileData(oldFile->handle(), detailedFile->handle(), oldFile->size())) {
+			if (!copyFileData(oldFile, detailedFile)) {
 				qCritical(logLogging) << "Failed to copy detailed log from memfd with error code " << errno
 				                      << qt_error_string(errno);
 			}
@@ -974,17 +948,7 @@ bool LogReader::continueReading() {
 }
 
 void LogFollower::FcntlWaitThread::run() {
-	struct flock lock = {
-	    .l_type = F_RDLCK, // won't block other read locks when we take it
-	    .l_whence = SEEK_SET,
-	    .l_start = 0,
-	    .l_len = 0,
-	    .l_pid = 0,
-	};
-
-	auto r = fcntl(this->follower->reader->file->handle(), F_SETLKW, &lock); // NOLINT
-
-	if (r != 0) {
+	if (!qs::core::waitForFileUnlock(this->follower->reader->file)) {
 		qCWarning(logLogging).nospace()
 		    << "Failed to wait for write locks to be removed from log file with error code " << errno
 		    << ": " << qt_error_string();

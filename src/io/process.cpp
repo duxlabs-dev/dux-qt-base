@@ -13,6 +13,7 @@
 #include <qtypes.h>
 #include <qvariant.h>
 
+#include "../core/common.hpp"
 #include "../core/generation.hpp"
 #include "../core/qmlglobal.hpp"
 #include "../core/reload.hpp"
@@ -44,8 +45,19 @@ bool Process::isRunning() const { return this->process != nullptr; }
 
 void Process::setRunning(bool running) {
 	this->targetRunning = running;
-	if (running) this->startProcessIfReady();
-	else if (this->isRunning()) this->process->terminate();
+	if (running) {
+		this->startProcessIfReady();
+		return;
+	}
+
+	if (!this->isRunning()) return;
+
+#ifdef Q_OS_WIN
+	// QProcess::terminate() asks the program's windows to close, which a console program has none of.
+	this->process->kill();
+#else
+	this->process->terminate();
+#endif
 }
 
 QVariant Process::processId() const {
@@ -186,7 +198,7 @@ void Process::startProcessIfReady() {
 
 	auto& cmd = this->mCommand.first();
 	if (cmd.startsWith("file://")) {
-		cmd = cmd.sliced(7);
+		cmd = qs::Common::localPath(cmd);
 	} else if (cmd.startsWith("root://")) {
 		cmd = cmd.sliced(7);
 		auto& root = EngineGeneration::findObjectGeneration(this)->rootPath;
@@ -312,7 +324,20 @@ void Process::onStderrReadyRead() {
 
 void Process::signal(qint32 signal) {
 	if (this->process == nullptr) return;
+
+#ifdef Q_OS_WIN
+	constexpr qint32 sigkill = 9;
+	constexpr qint32 sigterm = 15;
+
+	if (signal != sigkill && signal != sigterm) {
+		qmlWarning(this) << "Cannot send signal" << signal << "as windows has no signals.";
+		return;
+	}
+
+	this->process->kill();
+#else
 	kill(static_cast<qint32>(this->process->processId()), signal); // NOLINT
+#endif
 }
 
 void Process::write(const QString& data) {
