@@ -13,6 +13,7 @@
 #include <qqmldebug.h>
 #include <qquickwindow.h>
 #include <qstring.h>
+#include <qstylehints.h>
 #include <qtenvironmentvariables.h>
 #include <qtextstream.h>
 #include <unistd.h>
@@ -298,6 +299,9 @@ int launch(const LaunchArgs& args, char** argv) {
 	} else {
 		app = new QGuiApplication(qArgC, argv);
 	}
+
+	// Android's touch slop (ViewConfiguration.TOUCH_SLOP). Qt's default of 10 lets more of a scroll start count as a tap.
+	QGuiApplication::styleHints()->setStartDragDistance(8);
 
 	LogManager::initThreadLogging();
 	LogManager::initFs();
