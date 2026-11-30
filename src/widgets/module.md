@@ -5,6 +5,7 @@ headers = [
 	"wrapper.hpp",
 	"marginwrapper.hpp",
 	"textdecorations.hpp",
+	"textminimap.hpp",
 ]
 
 qml_files = [

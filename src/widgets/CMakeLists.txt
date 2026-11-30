@@ -3,6 +3,7 @@ qt_add_library(quickshell-widgets STATIC
 	wrapper.cpp
 	marginwrapper.cpp
 	textdecorations.cpp
+	textminimap.cpp
 )
 
 qt_add_qml_module(quickshell-widgets

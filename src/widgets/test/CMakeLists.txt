@@ -5,3 +5,4 @@ function (qs_test name)
 endfunction()
 
 qs_test(textdecorations textdecorations.cpp)
+qs_test(textminimap textminimap.cpp)
