@@ -369,7 +369,7 @@ WaylandRenderControl::Frame::~Frame() {
 	QMetaObject::invokeMethod(
 	    app,
 	    [screen = this->screen] {
-		    --frameSync().screens.tryEmplace(screen).iterator->drawing;
+		    --screenSync(screen).drawing;
 		    commitHeldFrames();
 	    },
 	    Qt::QueuedConnection
@@ -379,6 +379,14 @@ WaylandRenderControl::Frame::~Frame() {
 WaylandRenderControl::FrameSync& WaylandRenderControl::frameSync() {
 	static FrameSync sync;
 	return sync;
+}
+
+// Find or default-insert; QHash::tryEmplace needs Qt 6.9.
+WaylandRenderControl::FrameSync::Screen& WaylandRenderControl::screenSync(QScreen* screen) {
+	auto& screens = frameSync().screens;
+	auto it = screens.find(screen);
+	if (it == screens.end()) it = screens.insert(screen, {});
+	return *it;
 }
 
 void WaylandRenderControl::commitHeldFrames() {
@@ -770,7 +778,7 @@ void WaylandRenderControl::renderFrame() {
 	this->frameRequested = false;
 	frame->drawing = true;
 	frame->screen = this->window()->screen();
-	++frameSync().screens.tryEmplace(frame->screen).iterator->drawing;
+	++screenSync(frame->screen).drawing;
 	const auto acknowledge = std::exchange(this->damagePresented, false);
 	timer.restart();
 	this->renderThread->submit([this, frame, acknowledge] {
@@ -972,7 +980,7 @@ void WaylandRenderControl::finishFrame(const std::shared_ptr<Frame>& frame) {
 	}
 
 	// Windows that animate together, like a popout and its frame chrome, commit together.
-	auto& held = *frameSync().screens.tryEmplace(frame->screen).iterator;
+	auto& held = screenSync(frame->screen);
 	if (std::exchange(frame->drawing, false)) --held.drawing;
 	if (held.frames.isEmpty()) held.heldSince = PresentationTracker::now();
 	held.frames.append({this, frame});

@@ -191,6 +191,7 @@ private:
 	};
 
 	static FrameSync& frameSync();
+	static FrameSync::Screen& screenSync(QScreen* screen);
 	static void commitHeldFrames();
 	static void queueCommitHeldFrames();
 	bool initializeScene();
