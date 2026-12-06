@@ -3,19 +3,25 @@
 #include <qdbusargument.h>
 #include <qdebug.h>
 #include <qlist.h>
+#include <qsize.h>
 
 struct DBusSniIconPixmap {
 	qint32 width = 0;
 	qint32 height = 0;
 	QByteArray data;
 
-	// valid only for the lifetime of the pixmap
+	// Untrusted data: requires a size and enough bytes for it.
+	[[nodiscard]] bool isValid() const;
+
 	[[nodiscard]] QImage createImage() const;
 
 	bool operator==(const DBusSniIconPixmap& other) const;
 };
 
 using DBusSniIconPixmapList = QList<DBusSniIconPixmap>;
+
+// Smallest valid pixmap covering the size, else the largest. Points into the list.
+const DBusSniIconPixmap* closestIconPixmap(const DBusSniIconPixmapList& pixmaps, const QSize& size);
 
 struct DBusSniTooltip {
 	QString icon;

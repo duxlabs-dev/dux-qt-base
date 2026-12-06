@@ -141,39 +141,23 @@ bool StatusNotifierItem::isValid() const { return this->item->isValid(); }
 bool StatusNotifierItem::isReady() const { return this->mReady; }
 
 QPixmap StatusNotifierItem::createPixmap(const QSize& size) const {
-	auto needsAttention = this->bStatus.value() == Status::NeedsAttention;
+	const auto needsAttention = this->bStatus.value() == Status::NeedsAttention;
 
-	auto closestPixmap = [](const QSize& size, const DBusSniIconPixmapList& pixmaps) {
-		const DBusSniIconPixmap* ret = nullptr;
-
-		for (const auto& pixmap: pixmaps) {
-			if (ret == nullptr) {
-				ret = &pixmap;
-				continue;
-			}
-
-			auto existingAdequate = ret->width >= size.width() && ret->height >= size.height();
-			auto newAdequite = pixmap.width >= size.width() && pixmap.height >= size.height();
-			auto newSmaller = pixmap.width < ret->width || pixmap.height < ret->height;
-
-			if ((existingAdequate && newAdequite && newSmaller) || (!existingAdequate && !newSmaller)) {
-				ret = &pixmap;
-			}
-		}
-
-		return ret;
-	};
+	// Sizes are device pixels; chosen pixmaps point into these copies.
+	const auto iconPixmaps = this->bIconPixmaps.value();
+	const auto attentionPixmaps = this->bAttentionIconPixmaps.value();
+	const auto overlayPixmaps = this->bOverlayIconPixmaps.value();
 
 	QPixmap pixmap;
 	if (needsAttention) {
 		if (!this->bAttentionIconName.value().isEmpty()) {
-			auto icon = QIcon::fromTheme(this->bAttentionIconName.value());
-			pixmap = icon.pixmap(size.width(), size.height());
+			const auto icon = QIcon::fromTheme(this->bAttentionIconName.value());
+			pixmap = icon.pixmap(size, 1.0);
 		} else {
-			const auto* icon = closestPixmap(size, this->bAttentionIconPixmaps.value());
+			const auto* icon = closestIconPixmap(attentionPixmaps, size);
 
 			if (icon == nullptr) {
-				icon = closestPixmap(size, this->bIconPixmaps.value());
+				icon = closestIconPixmap(iconPixmaps, size);
 			}
 
 			if (icon != nullptr) {
@@ -185,10 +169,10 @@ QPixmap StatusNotifierItem::createPixmap(const QSize& size) const {
 		}
 	} else {
 		if (!this->bIconName.value().isEmpty()) {
-			auto icon = QIcon::fromTheme(this->bIconName.value());
-			pixmap = icon.pixmap(size.width(), size.height());
+			const auto icon = QIcon::fromTheme(this->bIconName.value());
+			pixmap = icon.pixmap(size, 1.0);
 		} else {
-			const auto* icon = closestPixmap(size, this->bIconPixmaps.value());
+			const auto* icon = closestIconPixmap(iconPixmaps, size);
 
 			if (icon != nullptr) {
 				const auto image =
@@ -200,10 +184,10 @@ QPixmap StatusNotifierItem::createPixmap(const QSize& size) const {
 
 		QPixmap overlay;
 		if (!this->bOverlayIconName.value().isEmpty()) {
-			auto icon = QIcon::fromTheme(this->bOverlayIconName.value());
-			overlay = icon.pixmap(pixmap.width(), pixmap.height());
+			const auto icon = QIcon::fromTheme(this->bOverlayIconName.value());
+			overlay = icon.pixmap(pixmap.size(), 1.0);
 		} else {
-			const auto* icon = closestPixmap(pixmap.size(), this->bOverlayIconPixmaps.value());
+			const auto* icon = closestIconPixmap(overlayPixmaps, pixmap.size());
 
 			if (icon != nullptr) {
 				const auto image =

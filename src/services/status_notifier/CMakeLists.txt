@@ -57,3 +57,7 @@ if (WAYLAND)
         quickshell-wayland-activation
     )
 endif()
+
+if (BUILD_TESTING)
+	add_subdirectory(test)
+endif()
