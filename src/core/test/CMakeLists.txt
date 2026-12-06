@@ -11,3 +11,5 @@ qs_test(stacklist stacklist.cpp)
 qs_test(objectmodel objectmodel.cpp)
 qs_test(toolsupport toolsupport.cpp)
 qs_test(icontheme icontheme.cpp)
+# Exercise the icon provider at a device pixel ratio above 1.
+set_tests_properties(icontheme PROPERTIES ENVIRONMENT QT_SCALE_FACTOR=2)

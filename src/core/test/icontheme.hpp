@@ -22,6 +22,10 @@ private slots:
 	void keepsThemeSetByHandler();
 	static void announcesSetOverPendingChange();
 	void setsTheme();
+	void ranksFiles_data(); // NOLINT(readability-identifier-naming)
+	static void ranksFiles();
+	void drawsRequestedPixels();
+	void drawsDefaultSize();
 
 private:
 	[[nodiscard]] QString folderOf(const QString& theme) const;

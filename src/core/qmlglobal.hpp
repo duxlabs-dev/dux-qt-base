@@ -265,8 +265,9 @@ public:
 	///
 	/// Unlike @@iconPath() this never reads the filesystem: it answers from an index of the
 	/// theme, the themes it inherits, hicolor and the pixmaps directories. Application icons
-	/// are preferred, then scalable and large ones. It returns an empty string until the index
-	/// is ready, so read @@iconIndexRevision in bindings that call it.
+	/// are preferred, then scalable ones, then the smallest raster of at least 384 pixels,
+	/// then the largest smaller one. It returns an empty string until the index is ready, so read
+	/// @@iconIndexRevision in bindings that call it.
 	Q_INVOKABLE static QString iconFile(const QString& icon);
 	/// Returns a map from strings to plain values, kept outside the JavaScript heap so garbage
 	/// collection skips its entries. Values are stored as variants, so objects are copied.

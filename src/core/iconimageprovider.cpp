@@ -75,7 +75,9 @@ IconImageProvider::requestPixmap(const QString& id, QSize* size, const QSize& re
 
 	auto targetSize = requestedSize.isValid() ? requestedSize : QSize(100, 100);
 	if (targetSize.width() == 0 || targetSize.height() == 0) targetSize = QSize(2, 2);
-	auto pixmap = icon.pixmap(targetSize.width(), targetSize.height());
+
+	// Requested sizes are already in device pixels.
+	auto pixmap = requestedSize.isValid() ? icon.pixmap(targetSize, 1.0) : icon.pixmap(targetSize);
 
 	if (pixmap.isNull()) {
 		qWarning() << "Could not load icon" << id << "at size" << targetSize << "from request";

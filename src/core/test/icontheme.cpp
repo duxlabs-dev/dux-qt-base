@@ -4,9 +4,12 @@
 #include <qcoreevent.h>
 #include <qdir.h>
 #include <qfile.h>
+#include <qfileinfo.h>
+#include <qguiapplication.h>
 #include <qicon.h>
 #include <qobject.h>
 #include <qsignalspy.h>
+#include <qsize.h>
 #include <qstring.h>
 #include <qstringlist.h>
 #include <qtenvironmentvariables.h>
@@ -334,6 +337,100 @@ void TestIconTheme::setsTheme() {
 	index->setTheme("qs-test-a");
 	QCOMPARE(themeChanges.count(), 1);
 	QCOMPARE(index->themeRevision(), revision + 1);
+}
+
+void TestIconTheme::ranksFiles_data() {
+	QTest::addColumn<QString>("icon");
+	QTest::addColumn<QStringList>("files");
+	QTest::addColumn<QString>("expected");
+
+	const auto theme = this->data.filePath("icons/qs-test-sizes/");
+	const auto file = [&](const QString& dir, const QString& icon) {
+		return theme + dir + "/apps/qs-test-" + icon;
+	};
+
+	// clang-format off
+	QTest::newRow("large over small") << "qs-test-large"
+		<< QStringList({file("48x48", "large.png"), file("512x512", "large.png"), file("1024x1024", "large.png")})
+		<< file("512x512", "large.png");
+	QTest::newRow("largest below preferred") << "qs-test-below"
+		<< QStringList({file("48x48", "below.png"), file("256x256", "below.png"), file("128x128", "below.png")})
+		<< file("256x256", "below.png");
+	QTest::newRow("hicolor scale") << "qs-test-hicolor"
+		<< QStringList({file("64x64", "hicolor.png"), file("48x48@2", "hicolor.png")})
+		<< file("48x48@2", "hicolor.png");
+	QTest::newRow("papirus scale") << "qs-test-papirus"
+		<< QStringList({file("1024x1024", "papirus.png"), file("256x256@2x", "papirus.png")})
+		<< file("256x256@2x", "papirus.png");
+	QTest::newRow("breeze scale") << "qs-test-breeze"
+		<< QStringList({theme + "apps/32/qs-test-breeze.png", theme + "apps/16@3x/qs-test-breeze.png"})
+		<< theme + "apps/16@3x/qs-test-breeze.png";
+	QTest::newRow("vector design size") << "qs-test-vector"
+		<< QStringList({theme + "apps/24@3x/qs-test-vector.svg", theme + "apps/64/qs-test-vector.svg"})
+		<< theme + "apps/64/qs-test-vector.svg";
+	QTest::newRow("svgz over png") << "qs-test-svgz"
+		<< QStringList({file("512x512", "svgz.png"), file("scalable", "svgz.svgz")})
+		<< file("scalable", "svgz.svgz");
+	QTest::newRow("closest of huge sizes") << "qs-test-huge"
+		<< QStringList({file("2048x2048", "huge.png"), file("1024x1024", "huge.png")})
+		<< file("1024x1024", "huge.png");
+	QTest::newRow("scalable svgz over sized svg") << "qs-test-scalable"
+		<< QStringList({file("384x384", "scalable.svg"), file("scalable", "scalable.svgz")})
+		<< file("scalable", "scalable.svgz");
+	QTest::newRow("zero scale is no size") << "qs-test-zero"
+		<< QStringList({file("48x48@0", "zero.png"), file("32x32", "zero.png")})
+		<< file("32x32", "zero.png");
+	QTest::newRow("svg over svgz") << "qs-test-svg"
+		<< QStringList({file("scalable", "svg.svgz"), file("scalable", "svg.svg")})
+		<< file("scalable", "svg.svg");
+	// clang-format on
+}
+
+void TestIconTheme::ranksFiles() {
+	QFETCH(const QString, icon);
+	QFETCH(const QStringList, files);
+	QFETCH(const QString, expected);
+
+	for (const auto& file: files) {
+		QVERIFY(QDir().mkpath(QFileInfo(file).path()));
+		QVERIFY(writeFile(file, ""));
+	}
+
+	auto* index = IconThemeIndex::instance();
+	index->setTheme("qs-test-sizes");
+	index->scan();
+	QVERIFY(QTest::qWaitFor([&] { return !index->scanInProgress && !index->scanQueued; }));
+	QCOMPARE(index->file(icon), expected);
+}
+
+// Requests are in device pixels; the test runs at a ratio of 2.
+void TestIconTheme::drawsRequestedPixels() {
+	const auto file = this->data.filePath("pixels.svg");
+	const auto* svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
+	                  "<rect width=\"16\" height=\"16\"/></svg>";
+	QVERIFY(writeFile(file, svg));
+
+	IconImageProvider provider;
+	QSize size;
+	const auto pixmap = provider.requestPixmap(file, &size, QSize(96, 96));
+	QCOMPARE(pixmap.size(), QSize(96, 96));
+	QCOMPARE(pixmap.devicePixelRatio(), 1.0);
+	QCOMPARE(size, QSize(96, 96));
+}
+
+// Without a requested size the default size follows the application's ratio.
+void TestIconTheme::drawsDefaultSize() {
+	const auto file = this->data.filePath("default.svg");
+	const auto* svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
+	                  "<rect width=\"16\" height=\"16\"/></svg>";
+	QVERIFY(writeFile(file, svg));
+
+	IconImageProvider provider;
+	QSize size;
+	const auto pixmap = provider.requestPixmap(file, &size, QSize());
+	QCOMPARE(pixmap.devicePixelRatio(), qGuiApp->devicePixelRatio());
+	QCOMPARE(pixmap.deviceIndependentSize(), QSizeF(100, 100));
+	QCOMPARE(size, pixmap.size());
 }
 
 QTEST_MAIN(TestIconTheme);

@@ -39,8 +39,16 @@ constexpr qint64 CATEGORY_SCORE = 1000000000;
 constexpr qint64 CONTEXT_SCORE = 100000000;
 constexpr qint64 CHAIN_SCORE = 1000000;
 constexpr qint64 SVG_SCORE = 100000;
-constexpr qint64 SCALABLE_SCORE = 1000;
-constexpr qint64 LARGEST_PREFERRED_RASTER = 256;
+constexpr qint64 SCALABLE_SCORE = 50000;
+// Sizes step by 2 so the plain svg tie-breaker stays below one size step.
+constexpr qint64 SIZE_STEP = 2;
+constexpr qint64 PLAIN_SVG_SCORE = 1;
+// Covers the largest icons a shell draws at a scale of 2.
+constexpr qint64 PREFERRED_RASTER_SIZE = 384;
+// Larger sizes tie. Keeps every size score below SCALABLE_SCORE.
+constexpr qint64 LARGEST_RANKED_SIZE = 16384;
+// Bounds size * scale.
+constexpr qint64 LARGEST_SEGMENT_NUMBER = 65536;
 constexpr auto RESCAN_DELAY = std::chrono::seconds(2);
 
 struct ScanDirs {
@@ -128,30 +136,47 @@ qsizetype skipDigits(QStringView text, qsizetype from) {
 	return i;
 }
 
-// The size named by a "48", "48x48" or "48x48@2x" path segment, or -1.
-qint64 segmentSize(QStringView segment) {
+struct SegmentSize {
+	qint64 size = -1;
+	qint64 scale = 1;
+};
+
+// Size and scale named by a path segment such as "48", "48x48@2" or "48x48@2x". No size is -1.
+SegmentSize segmentSize(QStringView segment) {
 	auto end = skipDigits(segment, 0);
-	if (end == 0) return -1;
-	const auto size = segment.first(end).toLongLong();
+	if (end == 0) return {};
+
+	auto ok = false;
+	const auto size = segment.first(end).toLongLong(&ok);
+	if (!ok || size <= 0) return {};
 
 	if (end < segment.size() && segment.at(end) == u'x') {
 		const auto next = skipDigits(segment, end + 1);
-		if (next == end + 1) return -1;
+		if (next == end + 1) return {};
 		end = next;
 	}
 
+	auto scale = static_cast<qint64>(1);
 	if (end < segment.size() && segment.at(end) == u'@') {
 		const auto next = skipDigits(segment, end + 1);
-		if (next == end + 1 || next >= segment.size() || segment.at(next) != u'x') return -1;
-		end = next + 1;
+		if (next == end + 1) return {};
+		scale = segment.sliced(end + 1, next - end - 1).toLongLong(&ok);
+		if (!ok || scale <= 0) return {};
+		end = next < segment.size() && segment.at(next) == u'x' ? next + 1 : next;
 	}
 
-	return end == segment.size() ? size : -1;
+	if (end != segment.size()) return {};
+	return {
+	    .size = std::min(size, LARGEST_SEGMENT_NUMBER),
+	    .scale = std::min(scale, LARGEST_SEGMENT_NUMBER),
+	};
 }
 
-qint64 rasterScore(qint64 size) {
-	if (size <= LARGEST_PREFERRED_RASTER) return LARGEST_PREFERRED_RASTER + size;
-	return std::max<qint64>(0, LARGEST_PREFERRED_RASTER - size / 8);
+// Prefer the closest size at or above the preferred one, so icons scale down rather than up.
+qint64 sizeScore(qint64 size) {
+	if (size < PREFERRED_RASTER_SIZE) return size * SIZE_STEP;
+	const auto above = std::min(size, LARGEST_RANKED_SIZE) - PREFERRED_RASTER_SIZE;
+	return (LARGEST_RANKED_SIZE - above) * SIZE_STEP;
 }
 
 // The position of the scan directory that holds a directory, theme directories first.
@@ -167,8 +192,15 @@ qsizetype chainIndex(const QString& directory, const ScanDirs& dirs) {
 	return dirs.search.size() + dirs.loose.size();
 }
 
+struct DirectoryScores {
+	// Rasters count pixels, so a scaled directory counts its size times its scale.
+	qint64 raster = 0;
+	// A vector's size is the size it was designed for.
+	qint64 vector = 0;
+};
+
 // Application icons win over other contexts, then earlier themes, then scalable and large sizes.
-qint64 directoryScore(const QString& directory, const ScanDirs& dirs) {
+DirectoryScores directoryScores(const QString& directory, const ScanDirs& dirs) {
 	const auto count = dirs.search.size() + dirs.loose.size();
 	auto score = std::clamp<qint64>(count - chainIndex(directory, dirs), 0, 99) * CHAIN_SCORE;
 
@@ -185,15 +217,22 @@ qint64 directoryScore(const QString& directory, const ScanDirs& dirs) {
 	else if (directory.contains("/categories/")) score += CATEGORY_SCORE;
 	else if (std::ranges::any_of(contexts, inDirectory)) score += CONTEXT_SCORE;
 
-	if (directory.contains("/scalable/")) return score + SCALABLE_SCORE;
+	if (directory.contains("/scalable/")) {
+		return {.raster = score + SCALABLE_SCORE, .vector = score + SCALABLE_SCORE};
+	}
 
 	const auto segments = QStringView(directory).split(u'/', Qt::SkipEmptyParts);
 	for (const auto segment: segments) {
-		const auto size = segmentSize(segment);
-		if (size >= 0) return score + rasterScore(size);
+		const auto named = segmentSize(segment);
+		if (named.size < 0) continue;
+
+		return {
+		    .raster = score + sizeScore(named.size * named.scale),
+		    .vector = score + sizeScore(named.size),
+		};
 	}
 
-	return score;
+	return {.raster = score, .vector = score};
 }
 
 bool isNameChar(QChar c) {
@@ -213,7 +252,10 @@ void addFile(ScanResult& result, const QString& path, qint64 directoryScore) {
 	if (!std::ranges::all_of(name, isNameChar)) return;
 
 	const auto key = name.toString();
-	const auto score = directoryScore + (path.endsWith(".svg") ? SVG_SCORE : 0);
+	// Plain svg wins ties: some callers only read plain svg.
+	auto score = directoryScore;
+	if (path.endsWith(".svg")) score += SVG_SCORE + PLAIN_SVG_SCORE;
+	else if (path.endsWith(".svgz")) score += SVG_SCORE;
 	if (score <= result.scores.value(key, -1)) return;
 
 	result.scores.insert(key, score);
@@ -234,7 +276,7 @@ struct Scan {
 		if (canonical.isEmpty() || this->ancestors.contains(canonical)) return;
 		this->ancestors.append(canonical);
 
-		const auto score = directoryScore(path + '/', this->dirs);
+		const auto scores = directoryScores(path + '/', this->dirs);
 		const auto filters = QDir::Dirs | QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot;
 		auto iter = QDirIterator(path, filters);
 
@@ -244,9 +286,14 @@ struct Scan {
 
 			if (info.isDir()) {
 				if (recursive) this->directory(entry, suffixes, recursive);
-			} else if (suffixes.contains(info.suffix())) {
-				addFile(this->result, entry, score);
+				continue;
 			}
+
+			const auto suffix = info.suffix();
+			if (!suffixes.contains(suffix)) continue;
+
+			const auto vector = suffix == "svg" || suffix == "svgz";
+			addFile(this->result, entry, vector ? scores.vector : scores.raster);
 		}
 
 		this->ancestors.removeLast();
@@ -264,8 +311,8 @@ void IconThemeScanner::run() {
 	const auto dirs = scanDirs(this->theme);
 	auto scan = Scan(dirs);
 
-	for (const auto& dir: dirs.search) scan.directory(dir, {"svg", "png"}, true);
-	for (const auto& dir: dirs.loose) scan.directory(dir, {"svg", "png", "xpm"}, false);
+	for (const auto& dir: dirs.search) scan.directory(dir, {"svg", "svgz", "png"}, true);
+	for (const auto& dir: dirs.loose) scan.directory(dir, {"svg", "svgz", "png", "xpm"}, false);
 
 	QMetaObject::invokeMethod(
 	    this->index,
