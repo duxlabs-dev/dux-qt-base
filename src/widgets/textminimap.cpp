@@ -68,16 +68,15 @@ public:
 	Q_DISABLE_COPY_MOVE(TextMinimapNode);
 
 	void setImage(QSGTexture* texture, const QRectF& rect) {
-		auto* image = static_cast<QSGSimpleTextureNode*>(this->firstChild()); // NOLINT
-		if (!image) {
-			image = new QSGSimpleTextureNode();
-			image->setOwnsTexture(true);
-			image->setFiltering(QSGTexture::Nearest);
-			this->appendChildNode(image);
-		}
-
+		auto* attached = static_cast<QSGSimpleTextureNode*>(this->firstChild()); // NOLINT
+		auto* image = attached ? attached : new QSGSimpleTextureNode();
+		image->setOwnsTexture(true);
+		image->setFiltering(QSGTexture::Nearest);
 		image->setTexture(texture);
 		image->setRect(rect);
+
+		// The software renderer reads the texture as soon as a node joins a live tree.
+		if (!attached) this->appendChildNode(image);
 	}
 
 private:
