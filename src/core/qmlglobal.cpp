@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "../io/processcore.hpp"
+#include "../wayland/activation.hpp"
 #include "animationdriver.hpp"
 #include "generation.hpp"
 #include "iconimageprovider.hpp"
@@ -342,12 +343,9 @@ void QuickshellGlobal::execDetached(QList<QString> command) {
 	QuickshellGlobal::execDetached(qs::io::process::ProcessContext(std::move(command)));
 }
 
-void QuickshellGlobal::execDetached(const qs::io::process::ProcessContext& context) {
-	if (context.command.isEmpty()) {
-		qWarning() << "Cannot start process as command is empty.";
-		return;
-	}
+namespace {
 
+void spawnDetached(const qs::io::process::ProcessContext& context) {
 	const auto& cmd = context.command.first();
 	auto args = context.command.sliced(1);
 
@@ -369,6 +367,32 @@ void QuickshellGlobal::execDetached(const qs::io::process::ProcessContext& conte
 	}
 
 	process.startDetached();
+}
+
+} // namespace
+
+void QuickshellGlobal::execDetached(const qs::io::process::ProcessContext& context) {
+	if (context.command.isEmpty()) {
+		qWarning() << "Cannot start process as command is empty.";
+		return;
+	}
+
+#ifdef QS_WAYLAND
+	if (context.xdgActivation) {
+		auto spawnWithToken = [context = qs::io::process::ProcessContext(context)](const QString& token
+		                      ) mutable {
+			if (!token.isEmpty()) {
+				context.environment.insert("XDG_ACTIVATION_TOKEN", token);
+				context.environment.insert("DESKTOP_STARTUP_ID", token);
+			}
+			spawnDetached(context);
+		};
+
+		if (qs::wayland::activation::requestActivationToken(spawnWithToken)) return;
+	}
+#endif
+
+	spawnDetached(context);
 }
 
 QString QuickshellGlobal::iconPath(const QString& icon) {

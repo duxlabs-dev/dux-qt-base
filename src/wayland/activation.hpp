@@ -11,7 +11,8 @@ class QWaylandWindow;
 
 namespace qs::wayland::activation {
 
-// Request a token using Qt's most recent input event. Returns false if unable to request a token.
+// Request a token using Qt's most recent input event. Returns false if unable to request a token,
+// otherwise the callback runs once, even if the input window closes first.
 bool requestActivationToken(std::function<void(const QString&)> callback);
 
 // Request an activation token for a window to be delivered via QWaylandWindow::xdgActivationTokenCreated

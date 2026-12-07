@@ -17,6 +17,7 @@ class ProcessContext {
 	Q_PROPERTY(bool clearEnvironment MEMBER clearEnvironment WRITE setClearEnvironment);
 	Q_PROPERTY(QString workingDirectory MEMBER workingDirectory WRITE setWorkingDirectory);
 	Q_PROPERTY(bool unbindStdout MEMBER unbindStdout WRITE setUnbindStdout);
+	Q_PROPERTY(bool xdgActivation MEMBER xdgActivation);
 	Q_GADGET;
 	QML_STRUCTURED_VALUE;
 	QML_VALUE_TYPE(processContext);
@@ -58,6 +59,7 @@ public:
 	bool clearEnvironmentSet : 1 = false;
 	bool workingDirectorySet : 1 = false;
 	bool unbindStdout : 1 = true;
+	bool xdgActivation = false;
 };
 
 void setupProcessEnvironment(

@@ -33,10 +33,14 @@ class ActivationToken
     : public QObject
     , public QtWayland::xdg_activation_token_v1 {
 public:
-	ActivationToken(::xdg_activation_token_v1* token, QtWaylandClient::QWaylandWindow* window)
-	    : QObject(window)
+	ActivationToken(
+	    ::xdg_activation_token_v1* token,
+	    QObject* parent,
+	    std::function<void(const QString&)> callback
+	)
+	    : QObject(parent)
 	    , QtWayland::xdg_activation_token_v1(token)
-	    , window(window) {}
+	    , callback(std::move(callback)) {}
 
 	~ActivationToken() override { this->destroy(); }
 	Q_DISABLE_COPY_MOVE(ActivationToken);
@@ -44,11 +48,29 @@ public:
 private:
 	void xdg_activation_token_v1_done(const QString& token) override {
 		this->deleteLater();
-		if (this->window) emit this->window->xdgActivationTokenCreated(token);
+		this->callback(token);
 	}
 
-	QPointer<QtWaylandClient::QWaylandWindow> window;
+	std::function<void(const QString&)> callback;
 };
+
+bool commitToken(
+    QtWaylandClient::QWaylandWindow* window,
+    quint32 serial,
+    QObject* parent,
+    std::function<void(const QString&)> callback
+) {
+	auto* seat = window->display()->lastInputDevice();
+
+	static auto* manager = new ActivationManager(); // NOLINT
+	if (!manager->isActive() || !window->surface() || !seat) return false;
+
+	auto* token = new ActivationToken(manager->get_activation_token(), parent, std::move(callback));
+	token->set_serial(serial, seat->object());
+	token->set_surface(window->surface());
+	token->commit();
+	return true;
+}
 
 } // namespace
 
@@ -57,33 +79,18 @@ bool requestActivationToken(std::function<void(const QString&)> callback) {
 
 	auto* display = QtWaylandClient::QWaylandIntegration::instance()->display();
 	auto* window = display->lastInputWindow();
-	if (!window || !window->surface() || !display->lastInputDevice()) return false;
+	if (!window) return false;
 
-	QObject::connect(
-	    window,
-	    &QtWaylandClient::QWaylandWindow::xdgActivationTokenCreated,
-	    window,
-	    std::move(callback),
-	    Qt::SingleShotConnection
-	);
-	window->requestXdgActivationToken(display->lastInputSerial());
-	return true;
+	// unparented: the token must outlive a window that closes before the compositor answers
+	return commitToken(window, display->lastInputSerial(), nullptr, std::move(callback));
 }
 
 void requestXdgActivationToken(QtWaylandClient::QWaylandWindow* window, quint32 serial) {
-	auto* display = window->display();
-	auto* seat = display->lastInputDevice();
+	auto emitToken = [window = QPointer(window)](const QString& token) {
+		if (window) emit window->xdgActivationTokenCreated(token);
+	};
 
-	static auto* manager = new ActivationManager(); // NOLINT
-	if (!manager->isActive() || !window->surface() || !seat) {
-		emit window->xdgActivationTokenCreated({});
-		return;
-	}
-
-	auto* token = new ActivationToken(manager->get_activation_token(), window);
-	token->set_serial(serial, seat->object());
-	token->set_surface(window->surface());
-	token->commit();
+	if (!commitToken(window, serial, window, emitToken)) emit window->xdgActivationTokenCreated({});
 }
 
 } // namespace qs::wayland::activation

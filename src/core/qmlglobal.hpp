@@ -229,6 +229,9 @@ public:
 	/// - `environment`: Changes to make to the process environment. See @@Quickshell.Io.Process.environment.
 	/// - `clearEnvironment`: Removes all variables from the environment if true.
 	/// - `workingDirectory`: The working directory the command should run in.
+	/// - `xdgActivation`: If true, requests an xdg-activation token from the most recent input event
+	///   and passes it as `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`, so the compositor can focus
+	///   the launched app's window. The process starts without a token if none can be requested.
 	///
 	/// > [!WARNING] This does not run command in a shell. All arguments to the command
 	/// > must be in separate values in the list, e.g. `["echo", "hello"]`
