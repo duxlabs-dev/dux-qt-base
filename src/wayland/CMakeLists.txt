@@ -30,7 +30,7 @@ qs_add_pchset(wayland-protocol
 
 function (wl_proto target name dir)
 	set(PROTO_BUILD_PATH ${CMAKE_CURRENT_BINARY_DIR}/wl-proto/${name})
-	make_directory(${PROTO_BUILD_PATH})
+	file(MAKE_DIRECTORY ${PROTO_BUILD_PATH})
 
 	set(WS_CLIENT_HEADER "${PROTO_BUILD_PATH}/wayland-${name}-client-protocol.h")
 	set(WS_CLIENT_CODE "${PROTO_BUILD_PATH}/wayland-${name}.c")

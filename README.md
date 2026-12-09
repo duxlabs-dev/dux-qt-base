@@ -53,6 +53,55 @@ the command's exit status. Run it on the main thread, once per process.
 `dqb_version` and `dqb_git_revision` return the library's build version and
 commit.
 
+### Wrappers
+
+A wrapper passes its command line to `dqb_main`. [example](example) has four,
+with a `shell.qml` to run. The full set, with Go, Rust, LuaJIT and Bun, is at
+[duxlabs.dev/docs/qtbase/wrappers](https://duxlabs.dev/docs/qtbase/wrappers).
+
+In C, with the header and `dux-qt-base.pc` installed:
+
+```c
+#include <dux-qt-base/dux_qt_base.h>
+
+int main(int argc, char** argv) { return dqb_main(argc, argv); }
+```
+
+```sh
+cc example/main.c $(pkg-config --cflags --libs dux-qt-base) -o hello
+./hello -p example/shell.qml
+```
+
+Without a compiler, with only the library installed:
+
+```python
+#!/usr/bin/env python3
+import ctypes
+import signal
+import sys
+
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+lib = ctypes.CDLL("libdux-qt-base.so.0")
+lib.dqb_main.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]
+lib.dqb_main.restype = ctypes.c_int
+
+args = [arg.encode() for arg in sys.argv]
+argv = (ctypes.c_char_p * (len(args) + 1))(*args, None)
+sys.exit(lib.dqb_main(len(args), argv))
+```
+
+```sh
+example/run.py -p example/shell.qml
+```
+
+`example/run.rb` does the same with Ruby's `fiddle`. `example/run.sh` is a bash
+script that hands the call to `python3`, as bash cannot call into a library.
+
+Python and Ruby install their own signal handlers, and those did not run while
+`dqb_main` was running: Ctrl+C had no effect on either, nor SIGTERM on Ruby.
+The wrappers put the default handlers back first.
+
 For Go, use `github.com/duxlabs-dev/dux-go/qtbase`. The package starts another
 instance of the app with the `qs` subcommand, then loads the library using
 purego. It requires no cgo. Other commands do not load Qt.
