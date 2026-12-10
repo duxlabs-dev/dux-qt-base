@@ -249,6 +249,8 @@ private:
 	quint64 commitRevision = 0;
 	qint64 requestedAt = 0;
 	qint64 inputAt = 0;
+	// Event loop turns the first frame has waited; see renderFrame().
+	int firstFrameTurns = 0;
 	// When an update was asked for that has not arrived yet.
 	qint64 awaitingSince = 0;
 };

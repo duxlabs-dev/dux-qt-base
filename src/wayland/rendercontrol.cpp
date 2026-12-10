@@ -77,6 +77,8 @@ constexpr auto TRIM_DELAY = std::chrono::seconds(3);
 constexpr auto FRAME_SYNC_REFRESHES = 1.5;
 // Refreshes after which a callback is throttled, as for a hidden surface, and not waited for.
 constexpr auto FRAME_SYNC_STALE_REFRESHES = 3;
+// Queued calls a Canvas needs before it paints in a new window; see QQuickCanvasItem::itemChange().
+constexpr auto FIRST_FRAME_TURNS = 2;
 quint64 FRAME_SERIAL = 0; // NOLINT
 
 QS_LOGGING_CATEGORY(logFrame, "quickshell.wayland.rendercontrol.frame", QtWarningMsg);
@@ -583,6 +585,7 @@ bool WaylandRenderControl::eventFilter(QObject* watched, QEvent* event) {
 	case QEvent::Expose:
 		if (!this->window()->isExposed()) {
 			this->presented = false;
+			this->firstFrameTurns = 0;
 			// Queued, since another window may be polishing and about to draw.
 			if (std::exchange(this->awaitingSince, 0)) queueCommitHeldFrames();
 			qs::core::FrameAnimationDriver::cancelFrame(this->window());
@@ -714,6 +717,12 @@ void WaylandRenderControl::renderFrame() {
 	}
 	// Allow the first frame with updates disabled; see QSGThreadedRenderLoop::handleExposure().
 	if (this->presented && !QQuickWindowPrivate::get(window)->updatesEnabled) return;
+	// Drawn sooner, the first frame shows the window's Canvas items empty.
+	if (!this->presented && this->firstFrameTurns < FIRST_FRAME_TURNS) {
+		++this->firstFrameTurns;
+		this->queueFrame();
+		return;
+	}
 	auto* waylandWindow = dynamic_cast<QtWaylandClient::QWaylandWindow*>(window->handle());
 	if (!waylandWindow) return;
 
