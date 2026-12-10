@@ -157,6 +157,7 @@ void PwCore::onError(void* data, quint32 id, qint32 /*seq*/, qint32 res, const c
 
 	qCWarning(logLoop) << "Pipewire error on object" << id << "with code" << res << message;
 
+	self->notifier.setEnabled(false);
 	emit self->fatalError();
 }
 
