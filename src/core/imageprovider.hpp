@@ -22,6 +22,12 @@ public:
 	QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override;
 };
 
+class QsCachedFileImageProvider: public QQuickImageProvider {
+public:
+	explicit QsCachedFileImageProvider(): QQuickImageProvider(QQuickImageProvider::Image) {}
+	QImage requestImage(const QString& id, QSize* size, const QSize& requestedSize) override;
+};
+
 class QsImageHandle {
 public:
 	explicit QsImageHandle(QQmlImageProviderBase::ImageType type);
