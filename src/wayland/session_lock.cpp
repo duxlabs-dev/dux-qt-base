@@ -267,6 +267,11 @@ void WlSessionLockSurface::onReload(QObject* oldInstance) {
 	if (this->mScreen != nullptr) this->window->setScreen(this->mScreen);
 	this->window->setColor(this->mColor);
 
+	// With an alpha buffer the compositor's locked background shows wherever a frame is not opaque.
+	auto format = this->window->requestedFormat();
+	format.setAlphaBufferSize(this->mColor.alpha() >= 255 ? 0 : 8);
+	this->window->setFormat(format);
+
 	// clang-format off
 	QObject::connect(this->window, &QWindow::visibilityChanged, this, &WlSessionLockSurface::visibleChanged);
 	QObject::connect(this->window, &QWindow::widthChanged, this, &WlSessionLockSurface::widthChanged);
