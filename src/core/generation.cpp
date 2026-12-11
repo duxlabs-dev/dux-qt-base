@@ -156,7 +156,6 @@ EngineGeneration::EngineGeneration(const QDir& rootPath, QmlScanner scanner, QSt
 	this->engine->addImageProvider("icon", new IconImageProvider());
 	this->engine->addImageProvider("qsimage", new QsImageProvider());
 	this->engine->addImageProvider("qspixmap", new QsPixmapProvider());
-	this->engine->addImageProvider("qscachedfile", new QsCachedFileImageProvider());
 
 	this->settleTimer.setSingleShot(true);
 	this->settleTimer.setInterval(SETTLE_DELAY);
