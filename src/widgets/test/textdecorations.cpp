@@ -17,6 +17,7 @@
 #include <qtextformat.h>
 #include <qtextlayout.h>
 #include <qtextobject.h>
+#include <qtversionchecks.h>
 #include <qtypes.h>
 #include <qvariant.h>
 
@@ -124,7 +125,11 @@ void TestTextDecorations::formatsLeaveTextAlone() {
 	QCOMPARE(formats.at(0).format.fontWeight(), QFont::Bold);
 	QCOMPARE(formats.at(1).start, 8);
 	QCOMPARE(formats.at(1).length, 4);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+	QCOMPARE(formats.at(1).format.underlineStyle(), QTextCharFormat::WaveUnderline);
+#else
 	QCOMPARE(formats.at(1).format.underlineStyle(), QTextCharFormat::SingleUnderline);
+#endif
 
 	editor.decorations.clear();
 	QVERIFY(document->firstBlock().layout()->formats().isEmpty());

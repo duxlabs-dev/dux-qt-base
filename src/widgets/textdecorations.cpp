@@ -14,6 +14,7 @@
 #include <qtextlayout.h>
 #include <qtextobject.h>
 #include <qtmetamacros.h>
+#include <qtversionchecks.h>
 #include <qtypes.h>
 #include <qvariant.h>
 
@@ -32,6 +33,13 @@ QTextCharFormat roleFormat(const QVariant& entry) {
 
 	return format;
 }
+
+// Qt Quick draws underline styles from 6.12 on; older versions skip a wave.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+constexpr auto SPELL_UNDERLINE = QTextCharFormat::WaveUnderline;
+#else
+constexpr auto SPELL_UNDERLINE = QTextCharFormat::SingleUnderline;
+#endif
 
 } // namespace
 
@@ -129,8 +137,7 @@ bool TextDecorations::setLine(
 
 	if (!spell.isEmpty()) {
 		auto format = QTextCharFormat();
-		// Qt Quick draws single underlines only; a spell-check wave is skipped.
-		format.setUnderlineStyle(QTextCharFormat::SingleUnderline);
+		format.setUnderlineStyle(SPELL_UNDERLINE);
 		format.setUnderlineColor(this->mSpellColor);
 		for (qsizetype i = 0; i + 1 < spell.size(); i += 2) add(spell.at(i), spell.at(i + 1), format);
 	}
