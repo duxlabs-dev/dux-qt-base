@@ -170,7 +170,16 @@ public:
 	}
 
 	[[nodiscard]] QList<QObject*> values() override {
-		return *reinterpret_cast<QList<QObject*>*>(&this->mValuesList);
+		// Reading QList<T*> through a QList<QObject*> lvalue breaks strict aliasing,
+		// so convert each pointer the same way data() does instead.
+		QList<QObject*> values;
+		values.reserve(this->mValuesList.length());
+
+		for (auto* value: this->mValuesList) {
+			values.append(reinterpret_cast<QObject*>(value));
+		}
+
+		return values;
 	}
 
 private:
